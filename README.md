@@ -58,7 +58,7 @@ When upgrading the hugo version these are the locations whicht it needs to be up
 
 * `Dockerfile`
 * `Dockerfile.dev`
-* `render.yaml` (`HUGO_VERSION`, and `DART_SASS_VERSION` to match the Sass bundled in the Hugo image)
+* `build.sh` (`HUGO_VERSION`, and `DART_SASS_VERSION` to match the Sass bundled in the Hugo image); this is what the Render deploy previews run via `render.yaml`
 
 Currently we're at hugo version `0.169.0`
 
