@@ -38,8 +38,8 @@ Our base of operations for group discussions on this project is our Matrix chat 
 ## Getting started
 
 1. Fork the repo and clone your fork. `develop` is the integration branch (and the GitHub default), so start from it and branch off there, e.g. `git switch -c fix/123-short-description develop`. `main` is what gets deployed to production; don't base work on it.
-2. Install [Docker](https://docs.docker.com/get-docker/) and run `make dev`. It builds the dev image (Hugo `0.169.0`) and serves the site at <http://localhost:1313>. The site has 28000+ pages, so the first build takes anywhere from 30s to a few minutes. `make help` lists all targets.
-3. Without Docker you need Hugo **extended** `0.169.0` and a matching Dart Sass; `build.sh` shows exactly what the Render deploy previews install. Then run `hugo serve -D`.
+2. Install [Docker](https://docs.docker.com/get-docker/) and run `make dev`. It builds the dev image (Hugo `0.169.0` plus Pagefind) and serves the site at <http://localhost:1313> (set `HOST_IP=0.0.0.0` to reach it from another machine). The site has 28000+ pages and the build fetches episode transcripts, so the first build takes anywhere from 30s to a few minutes and needs network access; `/search/` works once the search index has been built after that, see [Search in the README](./README.md#search). `make help` lists all targets.
+3. Without Docker you need Hugo **extended** `0.169.0` and a matching Dart Sass; `build.sh` shows exactly what the Render deploy previews install. Then run `hugo serve -D`. This serves everything except `/search/`, which needs the Pagefind index that `make dev` builds.
 4. Changing the Hugo version? See [Development Environment Setup in the README](./README.md#development-environment-setup) for the places it is pinned.
 
 ## Pull requests
@@ -63,17 +63,17 @@ The end-to-end suite lives in [`test/e2e`](./test/e2e) and uses [pytest](https:/
 1. In one terminal, run `make dev` and wait until the site is being served.
 2. In another terminal, run `make tests`. This builds `Dockerfile.tests` and runs `pytest --base-url http://localhost:1313 -m "not periodic"` against the dev server (`--net=host`).
 
-`make dev-tests` is a variant of `make dev` that pre-renders every page (`--disableFastRender`), intended for running `make tests` with parallel workers.
+Against `make dev`, `test_terminal_clients_get_ansi_home` fails: it checks an nginx rule from the production `Dockerfile` (terminal clients get a text home page) that `hugo server` doesn't have. Use the CI-style setup below to run it.
 
 **CI-style** (the same thing the GitHub Action does): builds the site into an nginx container and runs the tests in a second container.
 
 ```
 cd test
 docker compose up -d --build
-docker compose exec testing pytest --base-url http://jb-com
+docker compose exec testing pytest --base-url http://jb-com -m "not periodic"
 ```
 
-**Without Docker**: use Python 3.12, install the pinned dependencies from [`test/Pipfile`](./test/Pipfile), install the browsers with `playwright install`, and run `pytest --base-url http://localhost:1313` from the repo root with the site already being served.
+**Without Docker**: use Python 3.12, install the pinned dependencies from [`test/Pipfile`](./test/Pipfile) (`cd test && pipenv sync`, then work inside `pipenv shell`), install the browsers with `playwright install` (`playwright install --with-deps` also installs the system libraries the browsers need on Linux), and run `pytest --base-url http://localhost:1313 -m "not periodic"` from the repo root with the site already being served.
 
 With the `docker compose exec` and non-Docker commands you can pass any pytest arguments: a file or test (`test/e2e/test_404.py`), or `-k chromium` to run one browser only (`--browser` adds to the browsers in `pytest.ini` instead of replacing them). `make tests` takes no arguments.
 
@@ -81,8 +81,9 @@ With the `docker compose exec` and non-Docker commands you can pass any pytest a
 
 * One file per page or feature, named `test_*.py`, in `test/e2e/`. Shared fixtures and data (expected nav items, mobile devices, ...) are in [`test/conftest.py`](./test/conftest.py); helpers for episode content are in `test/e2e/episode_data.py`.
 * Tests take the `page` fixture and navigate with a **relative** path (`page.goto("/show/")`). Never hard-code a host: the base URL is supplied by `--base-url`, which is `http://localhost:1313` for `make tests` and `http://jb-com` in CI. If you serve the site on another address, pass your own `--base-url`.
+* [`test/unit`](./test/unit) checks the built site files instead of a browser: build with `hugo --minify` first (or point `PUBLIC_DIR` at a build); without a build these tests are skipped.
 * Assert with Playwright's `expect(...)`. A minimal example is [`test/e2e/test_404.py`](./test/e2e/test_404.py).
-* Markers (declared in `pytest.ini` and `conftest.py`): `periodic` (scheduled runs only, skipped by default), `episodes` (per-episode tests, run in CI only when a PR touches episode content or templates), `only_browser("chromium")` / `skip_browser(...)` to restrict which browsers a test runs on.
+* Markers (declared in `pytest.ini` and `conftest.py`): `periodic` (checks of external services, run on a schedule by `.github/workflows/periodic_test.yml`; pytest runs them unless you pass `-m "not periodic"`, as `make tests` and the `E2E Tests` workflow do), `episodes` (per-episode tests, run in CI only when a PR touches episode content or templates), `only_browser("chromium")` / `skip_browser(...)` to restrict which browsers a test runs on.
 
 ## Frontend JavaScript
 
@@ -92,11 +93,12 @@ All site JS is in [`themes/jb/assets/js`](./themes/jb/assets/js). There is no np
 | --- | --- | --- |
 | `swiper-bundle.min.js` | **Vendored** [Swiper](https://swiperjs.com) 8.3.1 (MIT), minified. Don't edit it; replace the whole file to upgrade. | Global bundle |
 | `navigation.js` | Navbar burger menu toggle | Global bundle |
+| `live-indicator.js` | Highlights the navbar (`is-live`) while the live stream is on air | Global bundle |
 | `main.js` | Configures the `.show-slider` Swiper carousel | Global bundle |
 | `live.js` | HLS video/audio player on the `/live/` page (uses hls.js from a CDN) | `layouts/live/list.html`, built with `js.Build` |
-| `jb-live.js` | Looks up the current live stream on jupiter.tube | `layouts/partials/live/jb-tube.html` (no template currently includes this partial) |
+| `search.js` | Pagefind search UI and result ranking on `/search/` | `layouts/search/list.html`, as an ES module |
 
-The global bundle (`swiper-bundle.min.js`, `navigation.js`, `main.js`, in that order) is concatenated into `js/global.js` in [`partials/footer.html`](./themes/jb/layouts/partials/footer.html) and included on every page, so keep code in it cheap and safe to run on pages without the element it targets. For anything page-specific, load a separate file from that page's template instead: see [How to Add JS for a Page](./docs/page-specific-js.md).
+The global bundle (`swiper-bundle.min.js`, `navigation.js`, `live-indicator.js`, `main.js`, in that order) is concatenated into `js/global.js` in [`partials/footer.html`](./themes/jb/layouts/partials/footer.html) and included on every page, so keep code in it cheap and safe to run on pages without the element it targets. For anything page-specific, load a separate file from that page's template instead: see [How to Add JS for a Page](./docs/page-specific-js.md).
 
 ## FAQ
 
