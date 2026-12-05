@@ -2,7 +2,7 @@ const MAX_RESULTS = 20
 const CANDIDATES = 60
 const RECENCY_WEIGHT = 0.8
 const RECENCY_HALF_LIFE_YEARS = 2
-const ARCHIVED_FACTOR = 0.8
+const ARCHIVED_FACTOR = 0.6
 // Pagefind rescales data-pagefind-weight; the 0.2 transcript body comes back as ~0.04, everything else is 0.5 or more.
 const TRANSCRIPT_MAX_WEIGHT = 0.1
 const TYPES = ['pick', 'sponsor', 'episode', 'show', 'person', 'support', 'community']

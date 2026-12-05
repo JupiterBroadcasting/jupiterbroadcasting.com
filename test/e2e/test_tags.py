@@ -1,7 +1,6 @@
 import html
 import tomllib
 import re
-import unicodedata
 from functools import cache
 from pathlib import Path
 
@@ -59,8 +58,9 @@ def test_cases_are_sample_episodes():
 
 def test_tags_without_text_have_a_slug():
     """
-    An emoji-only tag has an empty URL slug, so Hugo writes its term page to /tags/ and overwrites the index
-    (Issue #516). data/emoji_slugs.toml gives it a slug of its own.
+    A tag with nothing Hugo keeps in a URL (letters, digits, `./\\_#+~@-`), e.g. an emoji-only tag, has an empty
+    URL slug, so Hugo writes its term page to /tags/ and overwrites the index (Issue #516). data/emoji_slugs.toml
+    gives it a slug of its own.
     """
     tags = {
         tag
@@ -68,13 +68,7 @@ def test_tags_without_text_have_a_slug():
         if path.name not in META_FILES
         for tag in load_episode(path).data.get("tags") or []
     }
-    missing = [
-        tag
-        for tag in sorted(tags)
-        if any(unicodedata.category(c) == "So" for c in tag)
-        and not re.search(r"[^\W_]", tag)
-        and tag not in SLUGS
-    ]
+    missing = [tag for tag in sorted(tags) if not re.search(r"[\w./\\#+~@-]", tag) and tag not in SLUGS]
     assert not missing, f"add a line to data/emoji_slugs.toml for: {missing}"
 
 
