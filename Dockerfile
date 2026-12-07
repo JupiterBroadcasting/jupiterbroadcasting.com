@@ -33,4 +33,6 @@ RUN sed -i 's/#error_page/error_page/' /etc/nginx/conf.d/default.conf
 RUN sed -i '/listen  /i\    location ~ \\.md$ { root /usr/share/nginx/html; default_type text/markdown; }' /etc/nginx/conf.d/default.conf
 # terminal clients get the ANSI home page (/terminal.txt) instead of HTML, like ysap.sh
 RUN sed -i '/listen  /i\    location = / { root /usr/share/nginx/html; if ($http_user_agent ~* "^(curl|wget|httpie|xh)/") { rewrite ^ /terminal.txt last; } index index.html; }' /etc/nginx/conf.d/default.conf
+# TLS ends at the proxy, so nginx's absolute directory redirects (/show/x -> /show/x/) would point at http://
+RUN sed -i '/listen  /i\    absolute_redirect off;' /etc/nginx/conf.d/default.conf
 COPY --from=indexer /site/public /usr/share/nginx/html
