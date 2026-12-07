@@ -3,13 +3,15 @@
 ---
 ## Table of Contents
 
-- [Table of Contents](#table-of-contents)
-- [Lets Be Efficient!](#lets-be-efficient)
+- [Let's Be Efficient!](#lets-be-efficient)
 - [Discussions via Matrix](#discussions-via-matrix)
-- [FAQ:](#faq)
+- [Getting started](#getting-started)
+- [Pull requests](#pull-requests)
+- [Running the tests](#running-the-tests)
+- [Frontend JavaScript](#frontend-javascript)
+- [FAQ](#faq)
   - [I want to help, what should I work on?](#i-want-to-help-what-should-i-work-on)
   - [How do I assign an issue to myself?](#how-do-i-assign-an-issue-to-myself)
-  - [What is the Pull-Request (PR) etiquette?](#what-is-the-pull-request-pr-etiquette)
   - [What is the stack used for the site?](#what-is-the-stack-used-for-the-site)
   - [I don't see a package.json file, why don't you use npm/yarn?](#i-dont-see-a-packagejson-file-why-dont-you-use-npmyarn)
   - [How do I style my UI components?](#how-do-i-style-my-ui-components)
@@ -33,7 +35,83 @@ Often these discussions end up very, very fascinating and land us in elegant sol
 Our base of operations for group discussions on this project is our Matrix chat room: [Jupiter Web Site on Matrix](https://matrix.to/#/#jupiterweb:jupiterbroadcasting.com)
 
 
-## FAQ:
+## Getting started
+
+1. Fork the repo and clone your fork. `develop` is the integration branch and the GitHub default, so branch off it, e.g. `git switch -c fix/123-short-description develop`. `main` is what gets deployed to production; don't base work on it.
+2. Install [Docker](https://docs.docker.com/get-docker/) and run `make dev`. It builds the dev image (Hugo `0.169.0` plus Pagefind) and serves the site at <http://localhost:1313>; set `HOST_IP=0.0.0.0` to reach it from another machine. The site has 28000+ pages and the build fetches episode transcripts, so it needs network access and the first build takes anywhere from 30s to a few minutes. `/search/` works once the search index has been built, see [Search in the README](./README.md#search). `make help` lists all targets.
+3. Without Docker you need Hugo extended `0.169.0` and a matching Dart Sass; `build.sh` shows what the Render deploy previews install. Then run `hugo serve -D`. That serves everything except `/search/`, which needs the Pagefind index that `make dev` builds.
+4. Changing the Hugo version? [Development Environment Setup in the README](./README.md#development-environment-setup) lists the places it is pinned.
+
+## Pull requests
+
+* Open an issue, or comment on an existing one, before starting anything non-trivial (see [Let's Be Efficient!](#lets-be-efficient)).
+* Target `develop`, not `main`.
+* Keep PRs to one issue or concern. Commit messages should say what changed and why; [gitmoji](https://gitmoji.dev/) is welcome but optional.
+* The PR description is pre-filled from [`.github/PULL_REQUEST_TEMPLATE.md`](./.github/PULL_REQUEST_TEMPLATE.md). Fill it in, and use [GitHub's closing keywords](https://docs.github.com/en/issues/tracking-your-work-with-issues/linking-a-pull-request-to-an-issue#linking-a-pull-request-to-an-issue-using-a-keyword) (`Fixes #123`) so the issue closes when the PR merges.
+* Add or update an [e2e test](#running-the-tests) for new behavior and bug fixes, and run the suite before opening the PR. The `E2E Tests` GitHub Action runs it on every PR.
+* Include a screenshot or recording for visual changes.
+* Open a draft PR if you want early feedback on work in progress.
+* Delete your feature branch after it is merged (there's a button for it on the PR).
+* PRs get a deploy preview (see `render.yaml`), posted as a comment on the PR.
+
+## Running the tests
+
+The end-to-end suite lives in [`test/e2e`](./test/e2e) and uses [pytest](https://docs.pytest.org/) with [Playwright](https://playwright.dev/python/). See [`test/Readme.md`](./test/Readme.md) for the background on how the tests work. Settings are in [`pytest.ini`](./pytest.ini): by default every test runs in parallel (`-n auto`) on chromium, firefox and webkit, and failure screenshots are written to `screenshots/`.
+
+### With Docker
+
+This is the recommended route, since the browsers come with the image.
+
+1. In one terminal, run `make dev` and wait until the site is being served.
+2. In another terminal, run `make tests`. This builds `Dockerfile.tests` and runs `pytest --base-url http://localhost:1313 -m "not periodic"` against the dev server (`--net=host`).
+
+Against `make dev`, `test_terminal_clients_get_ansi_home` fails: it checks an nginx rule from the production `Dockerfile` (terminal clients get a text home page) that `hugo server` doesn't have. Use the CI-style setup below to run it.
+
+### CI-style
+
+This is what the GitHub Action does: it builds the site into an nginx container and runs the tests in a second container.
+
+```
+cd test
+docker compose up -d --build
+docker compose exec testing pytest --base-url http://jb-com -m "not periodic"
+```
+
+### Without Docker
+
+Use Python 3.12, install the pinned dependencies from [`test/Pipfile`](./test/Pipfile) (`cd test && pipenv sync`, then work inside `pipenv shell`), and install the browsers with `playwright install` (`playwright install --with-deps` also installs the system libraries the browsers need on Linux). With the site already being served, run `pytest --base-url http://localhost:1313 -m "not periodic"` from the repo root.
+
+### Running a subset
+
+With the `docker compose exec` and non-Docker commands you can pass any pytest arguments: a file or test (`test/e2e/test_404.py`), or `-k chromium` to run one browser only (`--browser` adds to the browsers in `pytest.ini` instead of replacing them). `make tests` takes no arguments.
+
+### Layout and adding a test
+
+* One file per page or feature, named `test_*.py`, in `test/e2e/`. Shared fixtures and data (expected nav items, mobile devices, ...) are in [`test/conftest.py`](./test/conftest.py); helpers for episode content are in `test/e2e/episode_data.py`.
+* Tests take the `page` fixture and navigate with a relative path (`page.goto("/show/")`). Never hard-code a host: the base URL comes from `--base-url`, which is `http://localhost:1313` for `make tests` and `http://jb-com` in CI. If you serve the site on another address, pass your own `--base-url`.
+* [`test/unit`](./test/unit) checks the built site files instead of a browser. Build with `hugo --minify` first (or point `PUBLIC_DIR` at a build); without a build these tests are skipped.
+* Assert with Playwright's `expect(...)`. A minimal example is [`test/e2e/test_404.py`](./test/e2e/test_404.py).
+* Markers are declared in `pytest.ini` and `conftest.py`:
+  * `periodic`: checks of external services, run on a schedule by `.github/workflows/periodic_test.yml`. pytest runs them unless you pass `-m "not periodic"`, as `make tests` and the `E2E Tests` workflow do.
+  * `episodes`: per-episode tests, run in CI only when a PR touches episode content or templates.
+  * `only_browser("chromium")` and `skip_browser(...)`: restrict which browsers a test runs on.
+
+## Frontend JavaScript
+
+All site JS is in [`themes/jb/assets/js`](./themes/jb/assets/js). There is no npm or bundler; Hugo Pipes concatenates and, in production, minifies it.
+
+| File | What it is | Loaded by |
+| --- | --- | --- |
+| `swiper-bundle.min.js` | Vendored [Swiper](https://swiperjs.com) 8.3.1 (MIT), minified. Don't edit it; replace the whole file to upgrade. | Global bundle |
+| `navigation.js` | Navbar burger menu toggle | Global bundle |
+| `live-indicator.js` | Highlights the navbar (`is-live`) while the live stream is on air | Global bundle |
+| `main.js` | Configures the `.show-slider` Swiper carousel | Global bundle |
+| `live.js` | HLS video/audio player on the `/live/` page (uses hls.js from a CDN) | `layouts/live/list.html`, built with `js.Build` |
+| `search.js` | Pagefind search UI and result ranking on `/search/` | `layouts/search/list.html`, as an ES module |
+
+The global bundle (`swiper-bundle.min.js`, `navigation.js`, `live-indicator.js`, `main.js`, in that order) is concatenated into `js/global.js` in [`partials/footer.html`](./themes/jb/layouts/partials/footer.html) and included on every page, so keep code in it cheap and safe to run on pages without the element it targets. For anything page-specific, load a separate file from that page's template instead (see [How to Add JS for a Page](./docs/page-specific-js.md)).
+
+## FAQ
 
 ### I want to help, what should I work on?
 
@@ -51,27 +129,18 @@ Our base of operations for group discussions on this project is our Matrix chat 
 * 🔑 The key is to communicate enough to avoid unnecessary duplication of effort, which has already happened, unfortunately.
 * 🗨 Comment on an issue to signal your intentions and interest. The important thing is to communicate your intention and progress so we can help you find success. And, as we've seen already, it seems like when there's movement on a ticket we all get inspired. Progress is wonderfully contagious! ✨
 
-### What is the Pull-Request (PR) etiquette?
-
-* 💻 Don't be shy, creating a Work-In-Progress (WIP) PR is a great way to get some feedback and maybe some direction for your work.
-* ✅ Create a markdown checklist to indicate what's done and what's still missing ([see this example](https://github.com/JupiterBroadcasting/jupiterbroadcasting.com/pull/112)).
-* ⚙ If you are closing a specific issue we encourage you to use [Github's closing keywords](https://docs.github.com/en/issues/tracking-your-work-with-issues/linking-a-pull-request-to-an-issue#linking-a-pull-request-to-an-issue-using-a-keyword) to automatically close the issue once the PR is merged.
-* 🚮 Feel free to delete your feature branch after it has been merged via the PR. There’s a handy button on the GitHub interface, and in the worst case they can be reverted easily.
-* 🎯 We currently use a `develop` branch as our default, so expect your PRs to target `develop` and not the otherwise standard `main` branch
-* 🚀 We've also integrate PR deploy previews for the current `develop` branch - see the Environment section of the repo's main page sidebar. All PRs also get their own unique deploy previews found as a comment under the respective PR.
-
-
 ### What is the stack used for the site?
 
 * [Hugo](https://gohugo.io/) - static site generator
-* [Bulma](https://bulma.io/) - frontend framework for UI componenets
+* [Bulma](https://bulma.io/) - frontend framework for UI components, written in SASS
+* [pytest](https://docs.pytest.org/) + [Playwright](https://playwright.dev/python/) - end-to-end tests
 
 ### I don't see a package.json file, why don't you use npm/yarn?
 
 * There was a deliberate choice not to integrate npm/yarn.
-* It makes it easier to start contributing - all that's required is the Hugo binary.
-* The goal is to keep the site simple and fast - this means having as few dependecies as possible.
-* The third-party libraries are saved directly into the repo.
+* It makes it easier to start contributing - all that's required is Docker (or the Hugo extended binary).
+* The goal is to keep the site simple and fast - this means having as few dependencies as possible.
+* Most third-party libraries are saved directly into the repo (see [Frontend JavaScript](#frontend-javascript)); a few, like hls.js on the live page, are loaded from a CDN.
 * All of this is subject to change if there is a good reason for it.
 
 ### How do I style my UI components?
