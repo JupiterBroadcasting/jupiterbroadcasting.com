@@ -98,7 +98,8 @@ def find_existing(title: str, picks_dir: Path) -> Path | None:
 
 
 def dump_pick(pick: dict, path: Path) -> None:
-    path.write_text("---\n" + yaml.safe_dump(pick, sort_keys=True, allow_unicode=True), encoding="utf-8")
+    text = yaml.safe_dump(pick, sort_keys=True, allow_unicode=True)
+    path.write_text(f"---\n{text}---", encoding="utf-8")
 
 
 def write_pick(pick: dict, picks_dir: Path) -> tuple[Path, bool]:

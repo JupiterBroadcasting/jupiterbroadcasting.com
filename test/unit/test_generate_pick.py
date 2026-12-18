@@ -21,7 +21,7 @@ def generate(tmp_path, body, number=1234):
 
 
 def load(result):
-    return yaml.safe_load(Path(result["file"]).read_text(encoding="utf-8"))
+    return generate_pick.load_pick(Path(result["file"]))
 
 
 def test_writes_pick_file_matching_existing_data_format(tmp_path):
@@ -29,7 +29,8 @@ def test_writes_pick_file_matching_existing_data_format(tmp_path):
     assert result["branch"] == "1234-telescope"
     assert result["title"] == "Telescope"
     assert Path(result["file"]) == tmp_path / "telescope.yaml"
-    assert Path(result["file"]).read_text(encoding="utf-8").startswith("---\n")
+    text = Path(result["file"]).read_text(encoding="utf-8")
+    assert text.startswith("---\n") and text.endswith("\n---")
     assert load(result) == {
         "title": "Telescope",
         "url": "https://github.com/LunarKittyy/Telescope",
@@ -128,6 +129,7 @@ def test_scraped_file_with_trailing_document_marker_gets_new_episode(tmp_path):
     result = generate(tmp_path, form(name="Actual Budget", episode="700"))
     assert result["status"] == "added"
     assert [s["episode"] for s in load(result)["shows"]] == [627, 700]
+    assert Path(result["file"]).read_text(encoding="utf-8").endswith("\n---")
 
 
 def test_repeat_of_a_listed_episode_is_reported_and_leaves_the_file_alone(tmp_path):
