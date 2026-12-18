@@ -1,0 +1,108 @@
+name: Add a Pick
+
+on:
+  issues:
+    types:
+      - opened
+      - edited
+      - reopened
+  pull_request:
+    types:
+      - closed
+    # keep in sync with BASE_BRANCH
+    branches:
+      - main
+
+env:
+  BASE_BRANCH: main
+
+jobs:
+  generate-pick-file:
+    name: Generate Pick File
+    # the "Adding a Pick" issue form applies the pick label
+    if: contains(github.event.issue.labels.*.name, 'pick')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Checkout base branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BASE_BRANCH }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install PyYAML
+        # keep in sync with test/Pipfile
+        run: pip install pyyaml==6.0.3
+
+      - name: Generate pick file
+        id: pick
+        # the issue body is untrusted, so it only ever goes through env vars, never into the script text
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: python3 scripts/generate_pick.py
+
+      - name: Open pull request
+        if: steps.pick.outputs.status == 'added'
+        uses: peter-evans/create-pull-request@v8
+        with:
+          base: ${{ env.BASE_BRANCH }}
+          branch: ${{ steps.pick.outputs.branch }}
+          add-paths: ${{ steps.pick.outputs.file }}
+          commit-message: 'Add pick: ${{ steps.pick.outputs.title }}'
+          title: 'Add pick: ${{ steps.pick.outputs.title }}'
+          body: |
+            Adds the pick from #${{ github.event.issue.number }} to the Pick Pen. The issue closes when this PR merges.
+
+            Generated from the issue form, so check the details against the episode's show notes before merging.
+          labels: pick
+
+      - name: Close the issue if the pick is already listed
+        if: steps.pick.outputs.status == 'duplicate'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          PICK_TITLE: ${{ steps.pick.outputs.title }}
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --body "\"$PICK_TITLE\" is already in the Pick Pen for that show and episode, so there is nothing to add. Closing as a duplicate."
+          gh issue close "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --reason duplicate
+
+      - name: Comment on the issue if generation failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --body "Couldn't generate the pick file from this issue. Check the fields against the form (Pick URL must be a full http(s) link, Show a single show, Episode Number a single whole number) and edit the issue to retry. Details: $RUN_URL"
+
+  close-pick-issue:
+    name: Close Pick Issue
+    # a closing keyword only closes the issue when the PR merges into the default branch, and these PRs target BASE_BRANCH
+    if: github.event_name == 'pull_request' && github.event.pull_request.merged && contains(github.event.pull_request.labels.*.name, 'pick')
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Close the issue the pick came from
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # generate_pick.py names the branch <issue number>-<pick slug>
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          issue="${BRANCH%%-*}"
+          if [[ ! "$issue" =~ ^[0-9]+$ ]]; then
+            echo "Branch $BRANCH is not a pick branch, nothing to close"
+            exit 0
+          fi
+          gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --comment "Added in $PR_URL"
