@@ -111,8 +111,53 @@ def test_existing_pick_with_string_episode_is_not_duplicated(tmp_path):
         "  slug: linux-unplugged\ntitle: planify\nurl: https://example.com\n",
         encoding="utf-8",
     )
-    pick = load(generate(tmp_path, form(name="planify", episode="598")))
-    assert len(pick["shows"]) == 1
+    result = generate(tmp_path, form(name="planify", episode="598"))
+    assert result["status"] == "duplicate"
+    assert len(load(result)["shows"]) == 1
+
+
+SCRAPED = (
+    "---\ndescription: Actual Budget is a super fast and privacy-focused app for managing your\n"
+    "  finances.\nlicense: MIT\nshows:\n- episode: 627\n  show: LINUX Unplugged\n  slug: linux-unplugged\n"
+    "title: Actual Budget\nurl: https://www.actualbudget.com/\n---"
+)
+
+
+def test_scraped_file_with_trailing_document_marker_gets_new_episode(tmp_path):
+    (tmp_path / "actual-budget.yaml").write_text(SCRAPED, encoding="utf-8")
+    result = generate(tmp_path, form(name="Actual Budget", episode="700"))
+    assert result["status"] == "added"
+    assert [s["episode"] for s in load(result)["shows"]] == [627, 700]
+
+
+def test_repeat_of_a_listed_episode_is_reported_and_leaves_the_file_alone(tmp_path):
+    path = tmp_path / "actual-budget.yaml"
+    path.write_text(SCRAPED, encoding="utf-8")
+    result = generate(tmp_path, form(name="Actual Budget", episode="627"))
+    assert result["status"] == "duplicate"
+    assert result["branch"] == "1234-actual-budget"
+    assert path.read_text(encoding="utf-8") == SCRAPED
+
+
+def test_same_episode_of_a_different_show_is_added(tmp_path):
+    (tmp_path / "actual-budget.yaml").write_text(SCRAPED, encoding="utf-8")
+    result = generate(tmp_path, form(name="Actual Budget", show="Self-Hosted", episode="627"))
+    assert result["status"] == "added"
+    assert [s["slug"] for s in load(result)["shows"]] == ["linux-unplugged", "self-hosted"]
+
+
+def test_existing_pick_is_found_by_title_when_the_file_name_differs(tmp_path):
+    (tmp_path / "hexecute-🪄.yaml").write_text(SCRAPED.replace("Actual Budget", "Hexecute 🪄"), encoding="utf-8")
+    result = generate(tmp_path, form(name="hexecute 🪄", episode="700"))
+    assert Path(result["file"]).name == "hexecute-🪄.yaml"
+    assert result["status"] == "added"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["hexecute-🪄.yaml"]
+
+
+def test_different_pick_with_the_same_file_name_is_rejected(tmp_path):
+    generate(tmp_path, form(name="Foo!"))
+    with pytest.raises(ValueError, match="already holds a different pick"):
+        generate(tmp_path, form(name="Foo"))
 
 
 @pytest.mark.parametrize("override", [
@@ -157,6 +202,7 @@ def test_main_writes_step_outputs_and_reports_errors(tmp_path, monkeypatch, caps
         f"file={tmp_path / 'telescope.yaml'}",
         "title=Telescope",
         "branch=77-telescope",
+        "status=added",
     ]
 
     monkeypatch.setenv("ISSUE_BODY", form(episode="nope"))

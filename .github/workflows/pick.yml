@@ -50,6 +50,7 @@ jobs:
         run: python3 scripts/generate_pick.py
 
       - name: Open pull request
+        if: steps.pick.outputs.status == 'added'
         uses: peter-evans/create-pull-request@v8
         with:
           base: ${{ env.BASE_BRANCH }}
@@ -62,6 +63,17 @@ jobs:
 
             Generated from the issue form, so check the details against the episode's show notes before merging.
           labels: pick
+
+      - name: Close the issue if the pick is already listed
+        if: steps.pick.outputs.status == 'duplicate'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          PICK_TITLE: ${{ steps.pick.outputs.title }}
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --body "\"$PICK_TITLE\" is already in the Pick Pen for that show and episode, so there is nothing to add. Closing as a duplicate."
+          gh issue close "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --reason duplicate
 
       - name: Comment on the issue if generation failed
         if: failure()
